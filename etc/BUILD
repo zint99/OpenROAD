@@ -23,10 +23,19 @@ exports_files(
 test_suite(
     name = "all_tests",
     tests = [
+        ":bazel_cache_summary_test",
         ":code_coverage_test",
         ":coverity_bazel_rules_test",
+        ":find_messages_test",
         ":test_whittle",
     ],
+)
+
+py_test(
+    name = "bazel_cache_summary_test",
+    size = "small",
+    srcs = ["bazel_cache_summary_test.py"],
+    data = ["bazel-cache-summary.py"],
 )
 
 py_test(
@@ -54,6 +63,13 @@ py_library(
     name = "coverity_bazel_rules",
     srcs = ["coverity_bazel_rules.py"],
     imports = ["."],
+)
+
+py_test(
+    name = "find_messages_test",
+    size = "small",
+    srcs = ["find_messages_test.py"],
+    data = ["find_messages.py"],
 )
 
 py_test(

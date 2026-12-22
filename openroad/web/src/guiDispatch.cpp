@@ -13,18 +13,22 @@
 
 #include <algorithm>
 #include <any>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <typeinfo>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "boost/algorithm/string/predicate.hpp"
 #include "heatMapRenderer.h"
 #include "odb/db.h"
+#include "odb/dbObject.h"
 #include "odb/dbTransform.h"
+#include "odb/geom.h"
 #include "utl/Logger.h"
 #include "web/core.h"
 #include "web/descriptor_registry.h"
@@ -148,12 +152,6 @@ Selected Gui::makeSelected(const std::any& object)
   return DescriptorRegistry::instance()->makeSelected(object);
 }
 
-void Gui::registerDescriptor(const std::type_info& type,
-                             const Descriptor* descriptor)
-{
-  DescriptorRegistry::instance()->registerDescriptor(type, descriptor);
-}
-
 const Descriptor* Gui::getDescriptor(const std::type_info& type) const
 {
   return DescriptorRegistry::instance()->getDescriptor(type);
@@ -224,23 +222,22 @@ std::string joinWithCommas(const std::vector<std::string>& items)
 
 void Gui::setSelected(const Selected& selection)
 {
-  if (!hasUI()) {
-    return;
+  if (auto* target = viewTarget()) {
+    target->setSelected(selection);
   }
-  activeBackend()->setSelected(selection);
 }
 
 void Gui::removeSelectedByType(const std::string& type)
 {
-  if (!hasUI()) {
-    return;
+  if (auto* target = viewTarget()) {
+    target->removeSelectedByType(type);
   }
-  activeBackend()->removeSelectedByType(type);
 }
 
 void Gui::addSelectedNet(const std::string& name)
 {
-  if (!hasUI()) {
+  auto* target = viewTarget();
+  if (target == nullptr) {
     return;
   }
   auto* block = getBlock(db_);
@@ -253,12 +250,13 @@ void Gui::addSelectedNet(const std::string& name)
     return;
   }
 
-  activeBackend()->addSelected(makeSelected(net));
+  target->addSelected(makeSelected(net));
 }
 
 void Gui::addSelectedInst(const std::string& name)
 {
-  if (!hasUI()) {
+  auto* target = viewTarget();
+  if (target == nullptr) {
     return;
   }
   auto* block = getBlock(db_);
@@ -271,7 +269,7 @@ void Gui::addSelectedInst(const std::string& name)
     return;
   }
 
-  activeBackend()->addSelected(makeSelected(inst));
+  target->addSelected(makeSelected(inst));
 }
 
 const SelectionSet& Gui::selection()
@@ -332,7 +330,8 @@ void Gui::selectHighlightConnectedBufferTrees(bool select_flag,
 
 void Gui::addInstToHighlightSet(const std::string& name, int highlight_group)
 {
-  if (!hasUI()) {
+  auto* target = viewTarget();
+  if (target == nullptr) {
     return;
   }
   auto* block = getBlock(db_);
@@ -347,12 +346,13 @@ void Gui::addInstToHighlightSet(const std::string& name, int highlight_group)
   }
   SelectionSet sel_inst_set;
   sel_inst_set.insert(makeSelected(inst));
-  activeBackend()->addHighlighted(sel_inst_set, highlight_group);
+  target->addHighlighted(sel_inst_set, highlight_group);
 }
 
 void Gui::addNetToHighlightSet(const std::string& name, int highlight_group)
 {
-  if (!hasUI()) {
+  auto* target = viewTarget();
+  if (target == nullptr) {
     return;
   }
   auto* block = getBlock(db_);
@@ -367,7 +367,7 @@ void Gui::addNetToHighlightSet(const std::string& name, int highlight_group)
   }
   SelectionSet selection_set;
   selection_set.insert(makeSelected(net));
-  activeBackend()->addHighlighted(selection_set, highlight_group);
+  target->addHighlighted(selection_set, highlight_group);
 }
 
 int Gui::selectAt(const odb::Rect& area, bool append)
@@ -404,18 +404,16 @@ void Gui::animateSelection(int repeat)
 
 void Gui::clearSelections()
 {
-  if (!hasUI()) {
-    return;
+  if (auto* target = viewTarget()) {
+    target->setSelected(Selected());
   }
-  activeBackend()->setSelected(Selected());
 }
 
 void Gui::clearHighlights(int highlight_group)
 {
-  if (!hasUI()) {
-    return;
+  if (auto* target = viewTarget()) {
+    target->clearHighlighted(highlight_group);
   }
-  activeBackend()->clearHighlighted(highlight_group);
 }
 
 void Gui::zoomTo(const odb::Rect& rect_dbu)
@@ -758,9 +756,9 @@ void Gui::saveImage(const std::string& filename,
     //
     // Two deliberate departures from that viewer, both about empty rects: this
     // starts from mergeInit() rather than the root chip, and it ignores a chip
-    // bbox with no area.  An ordinary design has no chip outline and reports
-    // an empty one anchored at the origin, which merged in would drag the
-    // region out to (0, 0).
+    // or block bbox with no area.  An ordinary design has no chip outline, and
+    // a block with nothing in it has no bbox; each reports an empty one at the
+    // origin, which merged in would drag the region out to (0, 0).
     odb::Rect design;
     design.mergeInit();
     std::vector<std::pair<odb::dbChipInst*, odb::dbChip*>> stack;
@@ -779,15 +777,14 @@ void Gui::saveImage(const std::string& filename,
       }
 
       if (odb::dbBlock* cur_block = cur_chip->getBlock()) {
-        odb::Rect bbox = cur_block->getBBox()->getBox();
-        odb::Rect die = cur_block->getDieArea();
-        if (chip_inst != nullptr) {
-          chip_inst->getTransform().apply(bbox);
-          chip_inst->getTransform().apply(die);
-        }
-        design.merge(bbox);
-        if (die.area() > 0) {
-          design.merge(die);
+        for (odb::Rect rect :
+             {cur_block->getBBox()->getBox(), cur_block->getDieArea()}) {
+          if (chip_inst != nullptr) {
+            chip_inst->getTransform().apply(rect);
+          }
+          if (rect.area() > 0) {
+            design.merge(rect);
+          }
         }
       }
 
@@ -795,9 +792,9 @@ void Gui::saveImage(const std::string& filename,
         stack.emplace_back(child, child->getMasterChip());
       }
     }
-    // Nothing reported an extent: fall back to the chip, as before.
-    save_region
-        = (design.dx() > 0 && design.dy() > 0) ? design : chip->getBBox();
+    // Every rect merged has area, so design is either inverted (nothing had an
+    // extent: fall back to the chip) or non-empty.
+    save_region = design.isInverted() ? chip->getBBox() : design;
 
     const double bloat_by = 0.05;  // 5%
     const int bloat = std::min(save_region.dx(), save_region.dy()) * bloat_by;
@@ -807,15 +804,18 @@ void Gui::saveImage(const std::string& filename,
 
   if (hasUI()) {
     // Apply the caller's display settings over the current ones, render, and
-    // put the panel back the way it was.
+    // put the panel back the way it was, however the render ends.
     activeBackend()->saveDisplayControls();
+    struct RestoreControls
+    {
+      GuiBackend* backend;
+      ~RestoreControls() { backend->restoreDisplayControls(); }
+    } const restore{activeBackend()};
     for (const auto& [control, value] : display_settings) {
       setDisplayControlsVisible(control, value);
     }
 
     activeBackend()->saveImage(filename, save_region, width_px, dbu_per_pixel);
-
-    activeBackend()->restoreDisplayControls();
     return;
   }
 
@@ -830,6 +830,12 @@ void Gui::saveImage(const std::string& filename,
   }
 
   const double dbu_per_micron = db_->getDbuPerMicron();
+  if (dbu_per_micron <= 0) {
+    logger_->error(
+        utl::WEB,
+        145,
+        "No technology loaded; cannot convert the image region to microns.");
+  }
 
   std::string save_cmds;
   save_cmds = "set ::gui::display_settings [gui::DisplayControlMap]\n";
@@ -1054,7 +1060,8 @@ int Gui::select(const std::string& type,
                 bool filter_case_sensitive,
                 int highlight_group)
 {
-  if (!hasUI()) {
+  auto* target = viewTarget();
+  if (target == nullptr) {
     return 0;
   }
 
@@ -1105,9 +1112,9 @@ int Gui::select(const std::string& type,
       selected_set.insert(sel);
     });
 
-    activeBackend()->addSelected(selected_set, true);
+    target->addSelected(selected_set, true);
     if (highlight_group != -1) {
-      activeBackend()->addHighlighted(selected_set, highlight_group);
+      target->addHighlighted(selected_set, highlight_group);
     }
 
     result = selected_set.size();
@@ -1224,10 +1231,9 @@ void Gui::clearTimingPath()
 
 void Gui::selectMarkers(odb::dbMarkerCategory* markers)
 {
-  if (!hasUI()) {
-    return;
+  if (auto* target = viewTarget()) {
+    target->selectMarkers(markers);
   }
-  activeBackend()->selectMarkers(markers);
 }
 
 void Gui::selectClockviewerClock(const std::string& clock_name,
