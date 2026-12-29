@@ -217,5 +217,37 @@ TEST_F(SlotGrid, AFailedSlotGridLeavesTheCallerState)
   EXPECT_TRUE(parms->getLayerMinDistances().empty());
 }
 
+TEST_F(SlotGrid, CountOnlyBoundaryPinsOnEachGridBuild)
+{
+  const odb::Rect region(20000, 20000, 180000, 180000);
+  odb::dbBlock::dbBTermTopLayerGrid grid;
+  grid.layer = layer("metal6");
+  grid.region = odb::Polygon(region);
+  grid.x_step = grid.y_step = 10000;
+  grid.pin_width = grid.pin_height = 1000;
+  block_->setBTermTopLayerGrid(grid);
+
+  // The sparse boundary grid fits a few pins but not all 54 gcd pins.
+  pin_placer_.addHorLayer(layer("metal3"));
+  pin_placer_.addVerLayer(layer("metal2"));
+  pin_placer_.getParameters()->setMinDistance(100);
+  pin_placer_.getParameters()->setMinDistanceInTracks(true);
+  int index = 0;
+  for (odb::dbBTerm* term : block_->getBTerms()) {
+    if (++index > 4) {
+      term->setConstraintRegion(region);
+    }
+  }
+  const auto slots = pin_placer_.buildSlotGrid();
+  const auto available = std::ranges::count(slots, false, &SlotPosition::blocked);
+  EXPECT_GE(available, 4);
+  EXPECT_LT(available, index);
+
+  for (odb::dbBTerm* term : block_->getBTerms()) {
+    term->resetConstraintRegion();
+  }
+  EXPECT_THROW(pin_placer_.buildSlotGrid(), std::runtime_error);
+}
+
 }  // namespace
 }  // namespace ppl

@@ -1537,6 +1537,11 @@ std::vector<odb::Point> IOPlacer::findLayerSlots(const int layer,
   return slots;
 }
 
+static bool isTopLayerRegion(const odb::Rect& region)
+{
+  return region.xMin() != region.xMax() && region.yMin() != region.yMax();
+}
+
 void IOPlacer::defineSlots()
 {
   /*******************************************
@@ -1589,7 +1594,19 @@ void IOPlacer::defineSlots()
 
   findSlotsForTopLayer();
 
-  int regular_pin_count
+  // Slots are built before initConstraints(), including for GPL's grid
+  // query. Count only this run's movable IOs, never the previous run's pins.
+  top_layer_pins_count_ = 0;
+  if (top_grid_ && top_grid_->region.isRect()) {
+    for (const IOPin& pin : netlist_->getIOPins()) {
+      odb::dbBTerm* term = pin.getBTerm();
+      const auto region = term->getConstraintRegion();
+      if (region && !term->isMirrored() && isTopLayerRegion(*region)) {
+        ++top_layer_pins_count_;
+      }
+    }
+  }
+  const int regular_pin_count
       = static_cast<int>(netlist_->getIOPins().size()) - top_layer_pins_count_;
   int available_slots = 0;
   for (const Slot& slot : slots_) {
@@ -2631,7 +2648,7 @@ void IOPlacer::getConstraintsFromDB()
     // considered.
     if (constraint_region && !bterm->isMirrored()) {
       odb::Rect region = constraint_region.value();
-      if (region.xMin() == region.xMax() || region.yMin() == region.yMax()) {
+      if (!isTopLayerRegion(region)) {
         Interval interval = findIntervalFromRect(constraint_region.value());
         pins_per_interval[interval].insert(bterm);
       } else {
@@ -2672,7 +2689,6 @@ void IOPlacer::getConstraintsFromDB()
     constraints_.emplace_back(pins, Direction::invalid, interval);
   }
 
-  top_layer_pins_count_ = 0;
   if (top_grid_ != nullptr) {
     for (const auto& [region, pins] : pins_per_rect) {
       std::string pin_names = getPinSetOrListString(pins);
@@ -2687,7 +2703,6 @@ void IOPlacer::getConstraintsFromDB()
           getBlock()->dbuToMicrons(region.xMax()),
           getBlock()->dbuToMicrons(region.yMax()),
           top_grid_->layer->getConstName());
-      top_layer_pins_count_ += pins.size();
       constraints_.emplace_back(pins, Direction::invalid, region);
     }
   }
