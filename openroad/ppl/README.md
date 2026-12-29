@@ -255,6 +255,35 @@ place_pin
 | `-force_to_die_boundary` | When this flag is enabled, the pin will be snapped to the nearest routing track, next to the die boundary. |
 | `-placed_status` | When this flag is enabled, the pin will have PLACED as its placement status, instead of the FIXED status. |
 
+### Check pin budget
+
+Run the capacity checks used by `place_pins` without assigning pins or
+changing the design. Run after creating tracks and loading IO constraints.
+Only obstructions known at the time of the check are considered.
+
+```tcl
+check_pin_budget
+    [-hor_layers h_layers]
+    [-ver_layers v_layers]
+    [-corner_avoidance distance]
+    [-min_distance min_dist]
+    [-min_distance_in_tracks]
+    [-layer_min_distance layer_min_dists]
+```
+
+The switches have the same units and defaults as in `place_pins`, including
+the defaults from `set_placer_config`. Apply excluded regions beforehand
+with `exclude_io_pin_region`. Placement-only switches are not accepted.
+
+The check reports the slot and IO counts and raises the same capacity
+errors as placement for boundary pins, top-grid pins and constrained
+regions. Passing does not guarantee a legal assignment, for example when
+groups compete for overlapping regions.
+
+```tcl
+check_pin_budget -hor_layers met3 -ver_layers met2
+```
+
 ### Place all Pins
 
 The `place_pins` command places all pins together. Use the following command to perform pin placement:

@@ -62,6 +62,7 @@ COMPULSORY_TESTS = [
     "annealing_pdn_boundary",
     "annealing_polygon",
     "blocked_region",
+    "check_pin_budget",
     "cells_not_placed",
     "exclude1",
     "exclude2",

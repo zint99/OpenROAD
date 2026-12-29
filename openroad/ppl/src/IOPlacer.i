@@ -2,6 +2,8 @@
 // Copyright (c) 2019-2025, The OpenROAD Authors
 
 %{
+#include <sstream>
+
 #include "ppl/IOPlacer.h"
 #include "IOPlacerRenderer.h"
 #include "ord/OpenRoad.hh"
@@ -155,6 +157,37 @@ void
 add_ver_layer(odb::dbTechLayer* layer)
 {
   getIOPlacer()->addVerLayer(layer);
+}
+
+// Tcl has already validated the layers and converted names to routing levels.
+void
+check_pin_budget_cmd(const char* hor_levels,
+                     const char* ver_levels,
+                     int corner,
+                     int distance,
+                     bool in_tracks,
+                     const char* layer_distances)
+{
+  PinPlacementSettings options;
+  options.corner_avoidance = corner;
+  options.min_distance = distance;
+  options.min_distance_in_tracks = in_tracks;
+  options.layer_min_distance_in_tracks = in_tracks;
+  std::istringstream horizontal(hor_levels);
+  std::istringstream vertical(ver_levels);
+  std::istringstream distances(layer_distances);
+  int layer;
+  while (horizontal >> layer) {
+    options.hor_layers.insert(layer);
+  }
+  while (vertical >> layer) {
+    options.ver_layers.insert(layer);
+  }
+  int value;
+  while (distances >> layer >> value) {
+    options.layer_min_distance[layer] = value;
+  }
+  getIOPlacer()->checkPinBudget(options);
 }
 
 void

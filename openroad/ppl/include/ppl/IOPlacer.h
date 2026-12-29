@@ -138,6 +138,7 @@ class IOPlacer
   ~IOPlacer();
   void clear();
   void clearConstraints();
+  void checkPinBudget(const PinPlacementSettings& options) const;
   void runHungarianMatching(bool minimize_displacement = false);
   void runAnnealing(bool minimize_displacement = false);
   Parameters* getParameters() { return parms_.get(); }
@@ -241,6 +242,7 @@ class IOPlacer
   void findSlotsForTopLayer();
   void filterObstructedSlotsForTopLayer();
   std::vector<Section> findSectionsForTopLayer(const odb::Rect& region);
+  void preparePlacement(bool minimize_displacement, bool annealing);
   void defineSlots();
   void findSections(int begin,
                     int end,

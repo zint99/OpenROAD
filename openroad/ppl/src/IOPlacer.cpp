@@ -3024,15 +3024,8 @@ std::vector<SlotPosition> IOPlacer::buildSlotGrid()
   return out;
 }
 
-void IOPlacer::runHungarianMatching(bool minimize_displacement)
+void IOPlacer::preparePlacement(bool minimize_displacement, bool annealing)
 {
-  // A failed run leaves nothing for the next run, like a finished one.
-  BOOST_SCOPE_EXIT_ALL(this)
-  {
-    clear();
-  };
-  bool isPolygon = getBlock()->getDieAreaPolygon().getPoints().size() > 5;
-
   applySettings();
   slots_per_section_ = parms_->getSlotsPerSection();
   netlist_->setMinimizeDisplacement(minimize_displacement);
@@ -3043,8 +3036,44 @@ void IOPlacer::runHungarianMatching(bool minimize_displacement)
 
   defineSlots();
 
-  initMirroredPins();
-  initConstraints();
+  initMirroredPins(annealing);
+  initConstraints(annealing);
+}
+
+void IOPlacer::checkPinBudget(const PinPlacementSettings& options) const
+{
+  // Isolate the check, including failure paths, from the next placement.
+  IOPlacer check(db_, logger_);
+  *check.parms_ = *parms_;
+  check.hor_layers_
+      = options.hor_layers.empty() ? hor_layers_ : options.hor_layers;
+  check.ver_layers_
+      = options.ver_layers.empty() ? ver_layers_ : options.ver_layers;
+  if (options.corner_avoidance >= 0) {
+    check.parms_->setCornerAvoidance(options.corner_avoidance);
+  }
+  if (options.min_distance > 0) {
+    check.parms_->setMinDistance(options.min_distance);
+    check.parms_->setMinDistanceInTracks(options.min_distance_in_tracks);
+  }
+  for (const auto& [layer, distance] : options.layer_min_distance) {
+    check.parms_->setLayerMinDistance(
+        layer, distance, options.layer_min_distance_in_tracks);
+  }
+  check.preparePlacement(false, false);
+  check.printConfig(false);
+}
+
+void IOPlacer::runHungarianMatching(bool minimize_displacement)
+{
+  // A failed run leaves nothing for the next run, like a finished one.
+  BOOST_SCOPE_EXIT_ALL(this)
+  {
+    clear();
+  };
+  bool isPolygon = getBlock()->getDieAreaPolygon().getPoints().size() > 5;
+
+  preparePlacement(minimize_displacement, false);
 
   int constrained_pins_cnt = 0;
   int mirrored_pins_cnt = 0;
@@ -3208,18 +3237,7 @@ void IOPlacer::runAnnealing(bool minimize_displacement)
     clear();
   };
   bool isPolygon = getBlock()->getDieAreaPolygon().getPoints().size() > 5;
-  applySettings();
-  slots_per_section_ = parms_->getSlotsPerSection();
-  netlist_->setMinimizeDisplacement(minimize_displacement);
-  initExcludedIntervals();
-  initNetlistAndCore(hor_layers_, ver_layers_);
-  reportMinDistances();
-  getBlockedRegions();
-
-  defineSlots();
-
-  initMirroredPins(true);
-  initConstraints(true);
+  preparePlacement(minimize_displacement, true);
 
   ppl::SimulatedAnnealing annealing(
       netlist_.get(), core_.get(), slots_, constraints_, logger_, db_);

@@ -249,5 +249,44 @@ TEST_F(SlotGrid, CountOnlyBoundaryPinsOnEachGridBuild)
   EXPECT_THROW(pin_placer_.buildSlotGrid(), std::runtime_error);
 }
 
+TEST_F(SlotGrid, BudgetCheckPreservesTheNextRun)
+{
+  addPinLayers();
+  auto* clk = block_->findBTerm("clk");
+  ASSERT_NE(clk, nullptr);
+  const auto pin_count = clk->getBPins().size();
+  int x, y;
+  clk->getFirstPinLocation(x, y);
+
+  PinPlacementSettings sparse;
+  sparse.min_distance = 1000;
+  sparse.min_distance_in_tracks = true;
+  EXPECT_THROW(pin_placer_.checkPinBudget(sparse), std::runtime_error);
+  EXPECT_NO_THROW(pin_placer_.checkPinBudget({}));
+  EXPECT_NO_THROW(pin_placer_.checkPinBudget({}));
+  EXPECT_EQ(clk->getBPins().size(), pin_count);
+  int after_x, after_y;
+  clk->getFirstPinLocation(after_x, after_y);
+  EXPECT_EQ(after_x, x);
+  EXPECT_EQ(after_y, y);
+  EXPECT_NO_THROW(pin_placer_.runHungarianMatching());
+}
+
+TEST_F(SlotGrid, BudgetCheckRejectsAnOverfullTopGrid)
+{
+  addPinLayers();
+  const odb::Rect region(20000, 20000, 30000, 30000);
+  odb::dbBlock::dbBTermTopLayerGrid grid;
+  grid.layer = layer("metal6");
+  grid.region = odb::Polygon(region);
+  grid.x_step = grid.y_step = 20000;
+  grid.pin_width = grid.pin_height = 1000;
+  block_->setBTermTopLayerGrid(grid);
+  for (odb::dbBTerm* term : block_->getBTerms()) {
+    term->setConstraintRegion(region);
+  }
+  EXPECT_THROW(pin_placer_.checkPinBudget({}), std::runtime_error);
+}
+
 }  // namespace
 }  // namespace ppl

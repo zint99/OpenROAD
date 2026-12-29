@@ -236,76 +236,7 @@ proc place_pins { args } {
     set regions $list(-exclude)
     set pin_groups $list(-group_pins)
 
-    set dbTech [ord::get_db_tech]
-    if { $dbTech == "NULL" } {
-      utl::error PPL 31 "No technology found."
-    }
-
-    set dbBlock [ord::get_db_block]
-    if { $dbBlock == "NULL" } {
-      utl::error PPL 32 "No block found."
-    }
-
-    set blockages {}
-
-    foreach inst [$dbBlock getInsts] {
-      if { [$inst isBlock] } {
-        if { ![$inst isPlaced] } {
-          utl::warn PPL 15 "Macro [$inst getName] is not placed."
-        } else {
-          lappend blockages $inst
-        }
-      }
-    }
-
-    utl::report "Found [llength $blockages] macro blocks."
-
-    set dist_in_tracks [info exists flags(-min_distance_in_tracks)]
-    if {
-      $dist_in_tracks && ![info exists keys(-min_distance)]
-      && ![info exists keys(-layer_min_distance)]
-    } {
-      utl::error PPL 37 "-min_distance_in_tracks requires -min_distance or\
-        -layer_min_distance."
-    }
-    # 0 means unset: the run uses set_placer_config's value or the default
-    set min_dist 0
-    if { [info exists keys(-min_distance)] } {
-      set min_dist [ppl::parse_min_distance -min_distance \
-        $keys(-min_distance) $dist_in_tracks]
-    }
-    set layer_min_dist {}
-    if { [info exists keys(-layer_min_distance)] } {
-      set layer_min_dist [ppl::parse_layer_min_distance -layer_min_distance \
-        $keys(-layer_min_distance) $dist_in_tracks]
-    }
-
-    set bterms_cnt [llength [$dbBlock getBTerms]]
-
-    if { $bterms_cnt == 0 } {
-      utl::error PPL 19 "Design without pins."
-    }
-
-    # Switches override set_placer_config for this run only.
-    set hor_layers {}
-    set ver_layers {}
-    if { [info exists keys(-hor_layers)] } {
-      set hor_layers $keys(-hor_layers)
-    }
-    if { [info exists keys(-ver_layers)] } {
-      set ver_layers $keys(-ver_layers)
-    }
-    set has_hor [expr { $hor_layers != {} || [ppl::has_default_layers true] }]
-    set has_ver [expr { $ver_layers != {} || [ppl::has_default_layers false] }]
-    if { !$has_hor } {
-      utl::error PPL 17 "-hor_layers or set_placer_config -io_pin_hor_layers\
-        is required."
-    }
-    if { !$has_ver } {
-      utl::error PPL 18 "-ver_layers or set_placer_config -io_pin_ver_layers\
-        is required."
-    }
-    set pin_layers [ppl::check_io_pin_layers $hor_layers $ver_layers]
+    lassign [ppl::pin_run_options keys flags] pin_layers min_dist dist_in_tracks layer_min_dist
 
     foreach region $regions {
       exclude_io_pin_region -region $region
@@ -347,7 +278,112 @@ proc place_pins { args } {
   }
 }
 
+sta::define_cmd_args "check_pin_budget" {[-hor_layers h_layers]\
+                                        [-ver_layers v_layers]\
+                                        [-corner_avoidance distance]\
+                                        [-min_distance min_dist]\
+                                        [-min_distance_in_tracks]\
+                                        [-layer_min_distance layer_min_dists]
+}
+
+proc check_pin_budget { args } {
+  sta::parse_key_args "check_pin_budget" args \
+    keys {-hor_layers -ver_layers -corner_avoidance -min_distance -layer_min_distance} \
+    flags {-min_distance_in_tracks}
+  sta::check_argc_eq0 "check_pin_budget" $args
+  lassign [ppl::pin_run_options keys flags] pin_layers min_dist in_tracks layer_min_dist
+  set corner -1
+  if { [info exists keys(-corner_avoidance)] } {
+    set corner [ord::microns_to_dbu $keys(-corner_avoidance)]
+  }
+  set hor {}
+  set ver {}
+  foreach { dir layer } $pin_layers {
+    lappend $dir [$layer getRoutingLevel]
+  }
+  set distances {}
+  foreach { name dist } $layer_min_dist {
+    lappend distances [[ppl::parse_layer_name $name] getRoutingLevel] $dist
+  }
+  ppl::check_pin_budget_cmd $hor $ver $corner $min_dist $in_tracks $distances
+}
+
 namespace eval ppl {
+proc pin_run_options { keys_var flags_var } {
+  upvar 1 $keys_var keys $flags_var flags
+  set dbTech [ord::get_db_tech]
+  if { $dbTech == "NULL" } {
+    utl::error PPL 31 "No technology found."
+  }
+
+  set dbBlock [ord::get_db_block]
+  if { $dbBlock == "NULL" } {
+    utl::error PPL 32 "No block found."
+  }
+
+  set blockages {}
+
+  foreach inst [$dbBlock getInsts] {
+    if { [$inst isBlock] } {
+      if { ![$inst isPlaced] } {
+        utl::warn PPL 15 "Macro [$inst getName] is not placed."
+      } else {
+        lappend blockages $inst
+      }
+    }
+  }
+
+  utl::report "Found [llength $blockages] macro blocks."
+
+  set dist_in_tracks [info exists flags(-min_distance_in_tracks)]
+  if {
+    $dist_in_tracks && ![info exists keys(-min_distance)]
+    && ![info exists keys(-layer_min_distance)]
+  } {
+    utl::error PPL 37 "-min_distance_in_tracks requires -min_distance or\
+      -layer_min_distance."
+  }
+  # 0 means unset: the run uses set_placer_config's value or the default
+  set min_dist 0
+  if { [info exists keys(-min_distance)] } {
+    set min_dist [ppl::parse_min_distance -min_distance \
+      $keys(-min_distance) $dist_in_tracks]
+  }
+  set layer_min_dist {}
+  if { [info exists keys(-layer_min_distance)] } {
+    set layer_min_dist [ppl::parse_layer_min_distance -layer_min_distance \
+      $keys(-layer_min_distance) $dist_in_tracks]
+  }
+
+  set bterms_cnt [llength [$dbBlock getBTerms]]
+
+  if { $bterms_cnt == 0 } {
+    utl::error PPL 19 "Design without pins."
+  }
+
+  # Switches override set_placer_config for this run only.
+  set hor_layers {}
+  set ver_layers {}
+  if { [info exists keys(-hor_layers)] } {
+    set hor_layers $keys(-hor_layers)
+  }
+  if { [info exists keys(-ver_layers)] } {
+    set ver_layers $keys(-ver_layers)
+  }
+  set has_hor [expr { $hor_layers != {} || [ppl::has_default_layers true] }]
+  set has_ver [expr { $ver_layers != {} || [ppl::has_default_layers false] }]
+  if { !$has_hor } {
+    utl::error PPL 17 "-hor_layers or set_placer_config -io_pin_hor_layers\
+      is required."
+  }
+  if { !$has_ver } {
+    utl::error PPL 18 "-ver_layers or set_placer_config -io_pin_ver_layers\
+      is required."
+  }
+  set pin_layers [ppl::check_io_pin_layers $hor_layers $ver_layers]
+  return [list $pin_layers $min_dist $dist_in_tracks $layer_min_dist]
+}
+
 proc check_io_pin_layers { hor_layers ver_layers } {
   set layers {}
   foreach name $hor_layers {
